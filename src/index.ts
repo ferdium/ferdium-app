@@ -44,6 +44,7 @@ import './electron/exception';
 // eslint-disable-next-line import/no-cycle
 import ipcApi from './electron/ipc-api';
 import { popupWindowOptions } from './electron/popupWindowOptions';
+import guardWebviewRendererSandbox from './electron/webviewSandboxGuard';
 import isPositionValid from './electron/windowUtils';
 import { mainIpcHandler as basicAuthHandler } from './features/basicAuth';
 import DBus from './lib/DBus';
@@ -296,6 +297,7 @@ const createWindow = () => {
   app.on('web-contents-created', (_e, contents) => {
     if (contents.getType() === 'webview') {
       enableWebContents(contents);
+      guardWebviewRendererSandbox(contents);
 
       // Set permission handlers on service webview sessions.
       // setPermissionRequestHandler allows safe permissions and denies unknown ones.
