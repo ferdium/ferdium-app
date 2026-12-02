@@ -10,6 +10,7 @@ const {
   getExternalUrlFromArgs,
   handleExternalUrl,
   handleLaunchArgs,
+  handleOpenUrl,
 } = jest.requireActual(
   '../src/electron/deepLinking',
 ) as typeof DeepLinkingModule;
@@ -148,6 +149,42 @@ describe('deepLinking', () => {
       const window = { webContents: { send } } as any;
 
       handleLaunchArgs(window, ['/opt/Ferdium/ferdium', '--no-sandbox']);
+
+      expect(send).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('handleOpenUrl', () => {
+    it('navigates for a Ferdium deep link', () => {
+      const send = jest.fn();
+      const window = { webContents: { send } } as any;
+
+      handleOpenUrl(window, 'ferdium://service/123');
+
+      expect(send).toHaveBeenCalledWith('navigateFromDeepLink', {
+        url: 'service/123',
+      });
+    });
+
+    it('opens an http(s) url in a service', () => {
+      const send = jest.fn();
+      const window = { webContents: { send } } as any;
+
+      handleOpenUrl(
+        window,
+        'https://testorg.slack.com/archives/C0123456789/p1700000000000000',
+      );
+
+      expect(send).toHaveBeenCalledWith('openUrlInService', {
+        url: 'https://testorg.slack.com/archives/C0123456789/p1700000000000000',
+      });
+    });
+
+    it('ignores other urls', () => {
+      const send = jest.fn();
+      const window = { webContents: { send } } as any;
+
+      handleOpenUrl(window, 'mailto:someone@example.com');
 
       expect(send).not.toHaveBeenCalled();
     });

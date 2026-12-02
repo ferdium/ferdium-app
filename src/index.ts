@@ -39,7 +39,7 @@ import {
 import { ifUndefined } from './jsUtils';
 
 import Settings from './electron/Settings';
-import handleDeepLink, { handleLaunchArgs } from './electron/deepLinking';
+import { handleLaunchArgs, handleOpenUrl } from './electron/deepLinking';
 import './electron/exception';
 // eslint-disable-next-line import/no-cycle
 import ipcApi from './electron/ipc-api';
@@ -984,7 +984,7 @@ app.on('will-finish-launching', () => {
 
     onDidLoad((window: BrowserWindow) => {
       debug('open-url event', url);
-      handleDeepLink(window, url);
+      handleOpenUrl(window, url);
     });
   });
 });

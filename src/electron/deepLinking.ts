@@ -53,3 +53,11 @@ export function handleLaunchArgs(window: BrowserWindow, args: string[]): void {
     handleExternalUrl(window, externalUrl);
   }
 }
+
+/**
+ * Handles a url macOS passes on through the 'open-url' event: a Ferdium deep
+ * link navigates, and an http(s) url is opened in the service it belongs to.
+ */
+export function handleOpenUrl(window: BrowserWindow, url: string): void {
+  handleLaunchArgs(window, [url]);
+}
