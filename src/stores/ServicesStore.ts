@@ -37,6 +37,9 @@ import TypedStore from './lib/TypedStore';
 
 const debug = require('../preload-safe-debug')('Ferdium:ServiceStore');
 
+// How long a url Ferdium is asked to open waits for the services to load
+const OPEN_URL_SERVICES_TIMEOUT = ms('10s');
+
 export default class ServicesStore extends TypedStore {
   @observable allServicesRequest: CachedRequest = new CachedRequest(
     this.api.services,
@@ -1040,8 +1043,17 @@ export default class ServicesStore extends TypedStore {
   }
 
   async _openUrl({ url }: { url: string }) {
-    // When the url launched Ferdium, the services may not be loaded yet
-    await when(() => this.allServicesRequest.wasExecuted);
+    // When the url launched Ferdium, the services may not be loaded yet. The
+    // services request can already count as executed before the services are
+    // in, so wait for the services themselves, but not forever: a user without
+    // services still gets told that no service matches.
+    try {
+      await when(() => this.allDisplayed.length > 0, {
+        timeout: OPEN_URL_SERVICES_TIMEOUT,
+      });
+    } catch {
+      debug('No services loaded in time to open url', url);
+    }
 
     const service = findServiceForUrl(this.allDisplayed, url);
 
