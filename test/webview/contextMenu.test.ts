@@ -3,8 +3,12 @@ type ContextMenuHandler = (
   props: Electron.ContextMenuParams,
 ) => Promise<void>;
 
+type DidCreateWindowHandler = (child: { webContents: unknown }) => void;
+
 describe('service context menu', () => {
   let contextMenuHandler!: ContextMenuHandler;
+  let didCreateWindowHandler!: DidCreateWindowHandler;
+  let contextMenuBuilder!: jest.Mock;
   let buildMenuForElement!: jest.Mock;
   let popup!: jest.Mock;
   let setupContextMenu!: typeof import('../../src/webview/contextMenu').default;
@@ -14,10 +18,16 @@ describe('service context menu', () => {
 
     popup = jest.fn();
     buildMenuForElement = jest.fn().mockResolvedValue({ popup });
+    contextMenuBuilder = jest.fn().mockImplementation(() => ({
+      buildMenuForElement,
+    }));
 
-    const on = jest.fn((eventName: string, handler: ContextMenuHandler) => {
+    const on = jest.fn((eventName: string, handler: unknown) => {
       if (eventName === 'context-menu') {
-        contextMenuHandler = handler;
+        contextMenuHandler = handler as ContextMenuHandler;
+      }
+      if (eventName === 'did-create-window') {
+        didCreateWindowHandler = handler as DidCreateWindowHandler;
       }
     });
 
@@ -25,9 +35,7 @@ describe('service context menu', () => {
       getCurrentWebContents: () => ({ on }),
     }));
     jest.doMock('../../src/webview/contextMenuBuilder', () => ({
-      ContextMenuBuilder: jest.fn().mockImplementation(() => ({
-        buildMenuForElement,
-      })),
+      ContextMenuBuilder: contextMenuBuilder,
     }));
 
     setupContextMenu = jest.requireActual<
@@ -75,5 +83,27 @@ describe('service context menu', () => {
     } as unknown as Electron.ContextMenuParams);
 
     expect(popup).toHaveBeenCalledWith();
+  });
+
+  it('gives popup windows opened by the service the same context menu', async () => {
+    await initializeContextMenu();
+    let popupContextMenuHandler!: ContextMenuHandler;
+    const popupWebContents = {
+      on: jest.fn((eventName: string, handler: ContextMenuHandler) => {
+        if (eventName === 'context-menu') {
+          popupContextMenuHandler = handler;
+        }
+      }),
+    };
+
+    didCreateWindowHandler({ webContents: popupWebContents });
+    await popupContextMenuHandler({}, {
+      frame: null,
+      misspelledWord: 'teh',
+    } as unknown as Electron.ContextMenuParams);
+
+    expect(contextMenuBuilder).toHaveBeenLastCalledWith(popupWebContents);
+    expect(buildMenuForElement.mock.calls[0][0].misspelledWord).toBe('teh');
+    expect(popup).toHaveBeenCalled();
   });
 });
