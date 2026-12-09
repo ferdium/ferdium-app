@@ -6,8 +6,7 @@ import defaultUserAgent from '../helpers/userAgent-helpers';
 const debug = require('../preload-safe-debug')('Ferdium:UserAgent');
 
 export default class UserAgent {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  _didNavigateListener = (_event: any): void => {};
+  _didStopLoadingListener = (): void => {};
 
   @observable.ref webview: ElectronWebView | null = null;
 
@@ -77,37 +76,36 @@ export default class UserAgent {
   }
 
   @action _handleNavigate(url: string): void {
-    if (url.startsWith('https://accounts.google.com')) {
-      debug('Setting user agent to chromeless for url', url);
-      // Set chromeless user agent (without Chrome version) for Google accounts.
-      // Note: This is intentionally only called from did-navigate (after navigation
-      // completes), never from will-navigate or did-redirect-navigation. Setting
-      // webview.userAgent during a pending navigation or redirect chain causes
-      // Electron to cancel the navigation via SetUserAgentOverride(), which breaks
-      // cross-origin form POST requests (e.g. SAML ACS endpoints) and redirect chains.
-      if (this.webview) {
-        this.webview.userAgent =
-          this.serviceUserAgentPref || this.userAgentWithoutChromeVersion;
-      }
-    } else {
-      debug('Setting user agent to default for url', url);
-      if (this.webview) {
-        this.webview.userAgent =
-          this.serviceUserAgentPref || this.defaultUserAgent;
-      }
+    const userAgent = url.startsWith('https://accounts.google.com')
+      ? this.serviceUserAgentPref || this.userAgentWithoutChromeVersion
+      : this.userAgent;
+
+    if (this.webview && this.webview.userAgent !== userAgent) {
+      debug('Setting user agent for url', url);
+      this.webview.userAgent = userAgent;
     }
   }
 
   _addWebviewEvents(webview: ElectronWebView): void {
     debug('Adding event handlers');
 
-    this._didNavigateListener = event => this._handleNavigate(event.url);
-    webview.addEventListener('did-navigate', this._didNavigateListener);
+    this._didStopLoadingListener = () => {
+      // did-navigate fires while the document is still loading. Changing the UA
+      // then makes Chromium reload it, interrupting auto-submitting SSO forms.
+      // A newer navigation may have started before this event was delivered.
+      if (this.webview === webview && !webview.isLoading()) {
+        this._handleNavigate(webview.getURL());
+      }
+    };
+    webview.addEventListener('did-stop-loading', this._didStopLoadingListener);
   }
 
   _removeWebviewEvents(webview: ElectronWebView): void {
     debug('Removing event handlers');
 
-    webview.removeEventListener('did-navigate', this._didNavigateListener);
+    webview.removeEventListener(
+      'did-stop-loading',
+      this._didStopLoadingListener,
+    );
   }
 }
