@@ -15,6 +15,7 @@ import withParams from '../../components/util/WithParams';
 import { DEFAULT_APP_SETTINGS, DEFAULT_SERVICE_SETTINGS } from '../../config';
 import { config as proxyFeature } from '../../features/serviceProxy';
 import { getSelectOptions } from '../../helpers/i18n-helpers';
+import { getCustomUrlDefault } from '../../helpers/service-url-default';
 import { url, oneRequired, required } from '../../helpers/validation-helpers';
 import globalMessages from '../../i18n/globalMessages';
 import { SPELLCHECKER_LOCALES } from '../../i18n/languages';
@@ -355,7 +356,7 @@ class EditServiceScreen extends Component<IProps> {
       config.fields.customUrl = {
         label: intl.formatMessage(messages.customUrl),
         placeholder: "'http://' or 'https://' or 'file:///'",
-        value: service?.customUrl || recipe.serviceURL,
+        value: getCustomUrlDefault(recipe, service?.customUrl),
         validators: [required, url],
       };
     }
