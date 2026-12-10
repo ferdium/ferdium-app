@@ -1,5 +1,3 @@
-import { cpus } from 'node:os';
-import macosVersion from 'macos-version';
 import {
   chromeVersion,
   is64Bit,
@@ -9,15 +7,8 @@ import {
   osRelease,
 } from '../environment';
 
-const macOS = () => {
-  const version = macosVersion() ?? '';
-  let cpuName = cpus()[0].model.split(' ')[0];
-  if (cpuName.includes('(')) {
-    // eslint-disable-next-line prefer-destructuring
-    cpuName = cpuName.split('(')[0];
-  }
-  return `Macintosh; ${cpuName} macOS ${version.replaceAll('.', '_')}`;
-};
+// Chrome freezes the macOS platform token; sites such as Microsoft Entra reject anything else.
+const macOS = () => 'Macintosh; Intel Mac OS X 10_15_7';
 
 const windows = () => {
   const version = osRelease;
