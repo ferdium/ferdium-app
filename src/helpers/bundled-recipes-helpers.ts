@@ -43,3 +43,31 @@ export const findBundledRecipesDirectory = (
 
   return undefined;
 };
+
+type RecipeCatalogEntry = {
+  id?: string;
+  name?: string;
+};
+
+/**
+ * Matches catalog entries by recipe id or display name, case insensitively.
+ * The offline search answers from the catalog shipped with the app, so the
+ * matching rules live next to the loader that reads it.
+ */
+export const filterRecipeCatalog = <T extends RecipeCatalogEntry>(
+  catalog: T[],
+  needle: string,
+): T[] => {
+  const needleLower = needle.toLowerCase();
+
+  return catalog.filter(recipe => {
+    return (
+      String(recipe.name ?? '')
+        .toLowerCase()
+        .includes(needleLower) ||
+      String(recipe.id ?? '')
+        .toLowerCase()
+        .includes(needleLower)
+    );
+  });
+};

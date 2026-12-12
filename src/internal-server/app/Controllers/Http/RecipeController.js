@@ -11,6 +11,7 @@ const { convertToJSON } = require('../../../../jsUtils');
 const { API_VERSION } = require('../../../../environment-remote');
 const {
   findBundledRecipesDirectory,
+  filterRecipeCatalog,
 } = require('../../../../helpers/bundled-recipes-helpers');
 
 const RECIPES_URL = `${LIVE_FERDIUM_API}/${API_VERSION}/recipes`;
@@ -90,10 +91,15 @@ class RecipeController {
       let remoteResults = [];
 
       if (Env.get('CONNECT_WITH_FRANZ') === 'true') {
-        const recipesUrlFetch = await fetch(
-          `${RECIPES_URL}/search?needle=${encodeURIComponent(needle)}`,
-        );
-        remoteResults = convertToJSON(await recipesUrlFetch.text());
+        try {
+          const recipesUrlFetch = await fetch(
+            `${RECIPES_URL}/search?needle=${encodeURIComponent(needle)}`,
+          );
+          remoteResults = convertToJSON(await recipesUrlFetch.text());
+        } catch (error) {
+          // No network: the bundled catalog below answers the search.
+          debug('Remote recipe search unavailable:', error);
+        }
       }
 
       debug('remoteResults:', remoteResults);
@@ -113,17 +119,7 @@ class RecipeController {
       const bundledResults =
         (remoteResults || []).length > 0
           ? []
-          : readBundledCatalog().filter(recipe => {
-              const needleLower = needle.toLowerCase();
-              return (
-                String(recipe.name || '')
-                  .toLowerCase()
-                  .includes(needleLower) ||
-                String(recipe.id || '')
-                  .toLowerCase()
-                  .includes(needleLower)
-              );
-            });
+          : filterRecipeCatalog(readBundledCatalog(), needle);
 
       results = [...localResults, ...(remoteResults || []), ...bundledResults];
     }
