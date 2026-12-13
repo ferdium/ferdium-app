@@ -674,6 +674,9 @@ class EditSettingsForm extends Component<IProps, IState> {
                     <Hr />
                   </div>
                 )}
+                <Toggle
+                  {...form.$('suppressNotificationsAfterResume').bind()}
+                />
                 {isMac && <Toggle {...form.$('startMinimized').bind()} />}
                 {!isMac && (
                   <>
