@@ -334,6 +334,7 @@
   "settings.app.form.showDisabledServices": "Display disabled services tabs",
   "settings.app.form.showDragArea": "Show draggable area on window",
   "settings.app.form.showMessagesBadgesWhenMuted": "Show unread message badge when notifications are disabled",
+  "settings.app.form.suppressNotificationsAfterResume": "Suppress service notifications for 10 seconds after system resume",
   "settings.app.form.showServiceName": "Display service name under the icon",
   "settings.app.form.sidebarServicesLocation": "Sidebar Services Icons Location",
   "settings.app.form.splitColumns": "Number of columns",

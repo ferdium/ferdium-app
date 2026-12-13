@@ -80,6 +80,11 @@ const messages = defineMessages({
     defaultMessage:
       'Time to consider the system as idle/suspended (in minutes)',
   },
+  suppressNotificationsAfterResume: {
+    id: 'settings.app.form.suppressNotificationsAfterResume',
+    defaultMessage:
+      'Suppress service notifications for 10 seconds after system resume',
+  },
   minimizeToSystemTray: {
     id: 'settings.app.form.minimizeToSystemTray',
     defaultMessage: 'Minimize Ferdium to system tray',
@@ -436,6 +441,9 @@ class EditSettingsScreen extends Component<
       enableSystemTray,
       reloadAfterResume: Boolean(settingsData.reloadAfterResume),
       reloadAfterResumeTime: Number(settingsData.reloadAfterResumeTime),
+      suppressNotificationsAfterResume: Boolean(
+        settingsData.suppressNotificationsAfterResume,
+      ),
       startMinimized:
         trayDependencySatisfied && Boolean(settingsData.startMinimized),
       confirmOnQuit: Boolean(settingsData.confirmOnQuit),
@@ -788,6 +796,15 @@ class EditSettingsScreen extends Component<
             DEFAULT_APP_SETTINGS.reloadAfterResumeTime,
           ),
           default: DEFAULT_APP_SETTINGS.reloadAfterResumeTime,
+        },
+        suppressNotificationsAfterResume: {
+          label: intl.formatMessage(messages.suppressNotificationsAfterResume),
+          value: ifUndefined<boolean>(
+            settings.all.app.suppressNotificationsAfterResume,
+            DEFAULT_APP_SETTINGS.suppressNotificationsAfterResume,
+          ),
+          default: DEFAULT_APP_SETTINGS.suppressNotificationsAfterResume,
+          type: 'checkbox',
         },
         minimizeToSystemTray: {
           label: intl.formatMessage(messages.minimizeToSystemTray),

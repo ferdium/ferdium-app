@@ -574,6 +574,7 @@ export const DEFAULT_APP_SETTINGS = {
   runInBackground: true,
   reloadAfterResume: true,
   reloadAfterResumeTime: 10,
+  suppressNotificationsAfterResume: false,
   enableSystemTray: true,
   startMinimized: false,
   confirmOnQuit: false,
