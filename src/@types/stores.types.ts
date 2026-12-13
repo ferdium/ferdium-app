@@ -112,6 +112,7 @@ export interface AppStore extends TypedStore {
   lockedPassword: string;
   reloadAfterResume: boolean;
   reloadAfterResumeTime: number;
+  suppressNotificationsAfterResume: boolean;
   searchEngine: string;
   showDisabledServices: boolean;
   translatorEngine: string;
