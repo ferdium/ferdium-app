@@ -39,6 +39,9 @@ import {
 import sleep from '../helpers/async-helpers';
 import { getLocale, getTranslatedText } from '../helpers/i18n-helpers';
 import {
+  shouldSuppressNotificationsAfterResume,
+} from '../helpers/notification-helpers';
+import {
   getServiceIdsFromPartitions,
   removeServicePartitionDirectory,
 } from '../helpers/service-helpers';
@@ -117,6 +120,8 @@ export default class AppStore extends TypedStore {
   @observable authRequestFailed = false;
 
   @observable timeSuspensionStart = moment();
+
+  private lastSystemResumeAt: number | null = null;
 
   @observable timeOfflineStart;
 
@@ -332,6 +337,7 @@ export default class AppStore extends TypedStore {
 
     powerMonitor.on('resume', () => {
       debug('System resumed, last suspended on', this.timeSuspensionStart);
+      this.lastSystemResumeAt = Date.now();
       this.actions.service.resetLastPollTimer();
 
       const idleTime = this.stores.settings.app.reloadAfterResumeTime;
@@ -500,6 +506,22 @@ export default class AppStore extends TypedStore {
   // Actions
   @action _notify({ title, options, notificationId, serviceId = null }) {
     if (this.stores.settings.all.app.isAppMuted) return;
+
+    if (
+      shouldSuppressNotificationsAfterResume({
+        enabled:
+          this.stores.settings.all.app.suppressNotificationsAfterResume ===
+          true,
+        serviceId,
+        resumedAtMs: this.lastSystemResumeAt,
+      })
+    ) {
+      debug('Suppressing service notification after system resume', {
+        title,
+        serviceId,
+      });
+      return;
+    }
 
     // TODO: is there a simple way to use blobs for notifications without storing them on disk?
     if (options.icon?.startsWith('blob:')) {
