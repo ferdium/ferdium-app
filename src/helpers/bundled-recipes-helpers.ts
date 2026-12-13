@@ -71,3 +71,58 @@ export const filterRecipeCatalog = <T extends RecipeCatalogEntry>(
     );
   });
 };
+
+const ICON_EXTENSIONS = ['svg', 'png'];
+
+type RecipeIconEntry = {
+  id?: string;
+  icons?: Record<string, string>;
+};
+
+/**
+ * The catalog points every icon at the CDN, which does not answer offline, yet
+ * the same files ship inside the package. The URL returned here targets the
+ * internal server route that serves the archived copy, so the preview renders
+ * without network. Entries without a bundled icon keep their original URL.
+ */
+export const bundledIconUrl = (
+  recipe: RecipeIconEntry,
+  iconsDirectory: string | undefined,
+  iconUrlBase: string,
+  exists: (file: string) => boolean = pathExistsSync,
+): string | undefined => {
+  if (!iconsDirectory || !recipe.id) return undefined;
+
+  const declared = recipe.icons?.svg ?? '';
+  const preferred = ICON_EXTENSIONS.find(extension =>
+    declared.endsWith(`.${extension}`),
+  );
+  const candidates = preferred
+    ? [
+        preferred,
+        ...ICON_EXTENSIONS.filter(extension => extension !== preferred),
+      ]
+    : ICON_EXTENSIONS;
+
+  for (const extension of candidates) {
+    if (exists(join(iconsDirectory, `${recipe.id}.${extension}`))) {
+      return `${iconUrlBase}/${recipe.id}.${extension}`;
+    }
+  }
+
+  return undefined;
+};
+
+export const attachBundledIcons = <T extends RecipeIconEntry>(
+  catalog: T[],
+  iconsDirectory: string | undefined,
+  iconUrlBase: string,
+  exists: (file: string) => boolean = pathExistsSync,
+): T[] =>
+  catalog.map(recipe => {
+    const iconUrl = bundledIconUrl(recipe, iconsDirectory, iconUrlBase, exists);
+
+    return iconUrl
+      ? { ...recipe, icons: { ...recipe.icons, svg: iconUrl } }
+      : recipe;
+  });
