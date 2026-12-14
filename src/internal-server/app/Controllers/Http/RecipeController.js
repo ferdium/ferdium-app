@@ -3,20 +3,65 @@ const Drive = use('Drive');
 const { validateAll } = use('Validator');
 const Env = use('Env');
 
+const { readFileSync } = require('node:fs');
+
 const debug = require('../../../../preload-safe-debug')(
   'Ferdium:internalServer:RecipeController',
 );
 const { LIVE_FERDIUM_API } = require('../../../../config');
 const { convertToJSON } = require('../../../../jsUtils');
 const { API_VERSION } = require('../../../../environment-remote');
+const {
+  findBundledRecipesDirectory,
+  filterRecipeCatalog,
+  attachBundledIcons,
+} = require('../../../../helpers/bundled-recipes-helpers');
 
 const RECIPES_URL = `${LIVE_FERDIUM_API}/${API_VERSION}/recipes`;
+
+const bundledIconsDirectory = () => {
+  const directory = findBundledRecipesDirectory(__dirname);
+  return directory ? `${directory}/icons` : undefined;
+};
+
+// Same origin the app uses for the icons it downloads, so the renderer can load
+// them with a plain <img> tag while offline.
+const iconUrlBase = () =>
+  `http://${Env.get('HOST')}:${Env.get('PORT')}/${API_VERSION}/icon`;
+
+// The catalog entries carry CDN URLs; swap them for the archived copies.
+const withBundledIcons = recipes =>
+  attachBundledIcons(recipes, bundledIconsDirectory(), iconUrlBase());
+
+// The archives shipped with the app must answer when the remote catalog is
+// unreachable, otherwise a fresh install with no network has no recipes at all.
+const readBundledCatalog = () => {
+  const directory = findBundledRecipesDirectory(__dirname);
+  if (!directory) return [];
+
+  try {
+    return JSON.parse(readFileSync(`${directory}/all.json`, 'utf8'));
+  } catch (error) {
+    debug('Could not read bundled recipe catalog:', error);
+    return [];
+  }
+};
 
 class RecipeController {
   // List official and custom recipes
   async list({ response }) {
-    const recipesUrlFetch = await fetch(RECIPES_URL);
-    const officialRecipes = convertToJSON(await recipesUrlFetch.text());
+    let officialRecipes = [];
+
+    try {
+      const recipesUrlFetch = await fetch(RECIPES_URL);
+      officialRecipes = convertToJSON(await recipesUrlFetch.text());
+    } catch (error) {
+      // No network: fall back to the catalog bundled with the app so that
+      // "Add service" keeps working offline.
+      debug('Remote recipe catalog unavailable, using bundled catalog:', error);
+      officialRecipes = readBundledCatalog();
+    }
+
     const allRecipes = await Recipe.all();
     const customRecipesArray = allRecipes.rows;
     const customRecipes = customRecipesArray.map(recipe => ({
@@ -27,7 +72,7 @@ class RecipeController {
 
     const recipes = [...officialRecipes, ...customRecipes];
 
-    return response.send(recipes);
+    return response.send(withBundledIcons(recipes));
   }
 
   // Search official and custom recipes
@@ -61,10 +106,15 @@ class RecipeController {
       let remoteResults = [];
 
       if (Env.get('CONNECT_WITH_FRANZ') === 'true') {
-        const recipesUrlFetch = await fetch(
-          `${RECIPES_URL}/search?needle=${encodeURIComponent(needle)}`,
-        );
-        remoteResults = convertToJSON(await recipesUrlFetch.text());
+        try {
+          const recipesUrlFetch = await fetch(
+            `${RECIPES_URL}/search?needle=${encodeURIComponent(needle)}`,
+          );
+          remoteResults = convertToJSON(await recipesUrlFetch.text());
+        } catch (error) {
+          // No network: the bundled catalog below answers the search.
+          debug('Remote recipe search unavailable:', error);
+        }
       }
 
       debug('remoteResults:', remoteResults);
@@ -81,10 +131,15 @@ class RecipeController {
 
       debug('localResults:', localResults);
 
-      results = [...localResults, ...(remoteResults || [])];
+      const bundledResults =
+        (remoteResults || []).length > 0
+          ? []
+          : filterRecipeCatalog(readBundledCatalog(), needle);
+
+      results = [...localResults, ...(remoteResults || []), ...bundledResults];
     }
 
-    return response.send(results);
+    return response.send(withBundledIcons(results));
   }
 
   // Return an empty array
@@ -93,9 +148,18 @@ class RecipeController {
   }
 
   async popularRecipes({ response }) {
-    const recipesUrlFetch = await fetch(`${RECIPES_URL}/popular`);
-    const featuredRecipes = convertToJSON(await recipesUrlFetch.text());
-    return response.send(featuredRecipes);
+    try {
+      const recipesUrlFetch = await fetch(`${RECIPES_URL}/popular`);
+      return response.send(
+        withBundledIcons(convertToJSON(await recipesUrlFetch.text())),
+      );
+    } catch (error) {
+      debug(
+        'Remote popular recipes unavailable, using bundled catalog:',
+        error,
+      );
+      return response.send(withBundledIcons(readBundledCatalog().slice(0, 20)));
+    }
   }
 
   // Download a recipe

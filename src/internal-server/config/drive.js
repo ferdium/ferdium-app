@@ -1,4 +1,13 @@
 const Env = use('Env');
+const {
+  findBundledRecipesDirectory,
+} = require('../../helpers/bundled-recipes-helpers');
+
+// `__dirname` lives inside the asar (`<app>/internal-server/config`), so the
+// bundled archives are reachable only after rewriting `app.asar` to
+// `app.asar.unpacked`; the helper walks up until it finds `recipes/all.json`.
+const bundledRecipesDirectory =
+  findBundledRecipesDirectory(__dirname) || `${__dirname}/../recipes`;
 
 module.exports = {
   /*
@@ -22,7 +31,7 @@ module.exports = {
     |
     */
     local: {
-      root: `${__dirname}/../recipes`,
+      root: bundledRecipesDirectory,
       driver: 'local',
     },
 

@@ -75,6 +75,44 @@ const copyManualAssets = () => {
   fsPkg.outputJsonSync(`${outDir}/buildInfo.json`, buildInfoData);
 };
 
+const RECIPE_ICON_NAME = /^icon\.(svg|png)$/;
+
+/**
+ * Icons are flattened to `<id>.<ext>` inside the package: the internal server
+ * serves them when the CDN is unreachable, which is what makes the service
+ * catalog usable on a first start without network.
+ */
+const copyRecipeIcons = () => {
+  const sourceRoot = 'recipes/recipes';
+  const targetRoot = `${outDir}/recipes/icons`;
+
+  if (!fs.existsSync(sourceRoot)) {
+    log(chalk.yellow('No recipe sources found, skipping icons:'), sourceRoot);
+    return;
+  }
+
+  fs.mkdirSync(targetRoot, { recursive: true });
+
+  let copied = 0;
+  for (const id of fs.readdirSync(sourceRoot)) {
+    const recipeDirectory = `${sourceRoot}/${id}`;
+    if (!fs.statSync(recipeDirectory).isDirectory()) continue;
+
+    for (const file of fs.readdirSync(recipeDirectory)) {
+      if (!RECIPE_ICON_NAME.test(file)) continue;
+
+      const extension = file.split('.').pop();
+      fs.copyFileSync(
+        `${recipeDirectory}/${file}`,
+        `${targetRoot}/${id}.${extension}`,
+      );
+      copied += 1;
+    }
+  }
+
+  log(chalk.blue(`Bundled ${copied} recipe icons in ${targetRoot}`));
+};
+
 const runEsbuild = async () => {
   const startTime = performance.now();
 
@@ -87,6 +125,7 @@ const runEsbuild = async () => {
     log(chalk.blue('Cleaning'), outDir);
   }
   copyManualAssets();
+  copyRecipeIcons();
 
   // Source files
   const entryPoints = await glob('./src/**/*.{ts,tsx,js,jsx}');

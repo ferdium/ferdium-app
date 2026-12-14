@@ -9,7 +9,12 @@ import {
 } from '@electron/remote';
 import AutoLaunch from 'auto-launch';
 import { ipcRenderer } from 'electron';
-import { readJsonSync, readdirSync, writeJsonSync } from 'fs-extra';
+import {
+  pathExistsSync,
+  readJsonSync,
+  readdirSync,
+  writeJsonSync,
+} from 'fs-extra';
 import {
   action,
   computed,
@@ -421,8 +426,23 @@ export default class AppStore extends TypedStore {
   }
 
   _readSandboxes() {
-    const data = readJsonSync(userDataPath('config', 'sandboxes.json'));
-    this.sandboxServices = Array.isArray(data) ? data : [];
+    const sandboxesPath = userDataPath('config', 'sandboxes.json');
+
+    // A profile that never grouped services has no sandboxes file at all, and a
+    // corrupt file must not stop the store from setting up: this runs before the
+    // service list is loaded, so throwing here leaves the app without services.
+    if (!pathExistsSync(sandboxesPath)) {
+      this.sandboxServices = [];
+      return;
+    }
+
+    try {
+      const data = readJsonSync(sandboxesPath);
+      this.sandboxServices = Array.isArray(data) ? data : [];
+    } catch (error) {
+      console.error('Could not read sandboxes, starting with none -', error);
+      this.sandboxServices = [];
+    }
   }
 
   _writeSandboxes() {

@@ -28,7 +28,8 @@ import sleep from '../../helpers/async-helpers';
 import { SERVER_NOT_LOADED } from '../../config';
 import { userDataRecipesPath } from '../../environment-remote';
 import { asarRecipesPath } from '../../helpers/asar-helpers';
-import apiBase from '../apiBase';
+import { withLocalServerToken } from '../../helpers/local-server-icon';
+import apiBase, { localServerToken, needsToken } from '../apiBase';
 import {
   prepareAuthRequest,
   prepareLocalToken,
@@ -375,6 +376,15 @@ export default class ServerApi {
   // Recipes
   async getInstalledRecipes() {
     const recipesDirectory = getRecipeDirectory();
+
+    // The directory only exists once at least one recipe was installed; a fresh
+    // profile must still resolve services whose recipes get fetched afterwards.
+    if (!pathExistsSync(recipesDirectory)) {
+      ensureDirSync(recipesDirectory);
+      this.recipes = [];
+      return this.recipes;
+    }
+
     const paths = readdirSync(recipesDirectory).filter(
       file =>
         statSync(join(recipesDirectory, file)).isDirectory() &&
@@ -382,13 +392,20 @@ export default class ServerApi {
         file !== 'dev',
     );
 
+    // One recipe that fails to load (missing index, half-extracted archive) used
+    // to abort the whole call, which in turn dropped every service from the list.
     this.recipes = paths
       .map(id => {
-        // eslint-disable-next-line import/no-dynamic-require
-        const Recipe = require(id)(RecipeModel);
-        return new Recipe(loadRecipeConfig(id));
+        try {
+          // eslint-disable-next-line import/no-dynamic-require
+          const Recipe = require(id)(RecipeModel);
+          return new Recipe(loadRecipeConfig(id));
+        } catch (error) {
+          console.warn(`Could not load recipe ${id}`, error);
+          return null;
+        }
       })
-      .filter(recipe => recipe.id);
+      .filter(recipe => recipe?.id);
 
     // @ts-expect-error Type 'boolean' is not assignable to type 'ConcatArray<IRecipe>'.
     // eslint-disable-next-line unicorn/prefer-spread
@@ -580,10 +597,27 @@ export default class ServerApi {
   }
 
   _mapRecipePreviewModel(recipes: IRecipePreview[]) {
+    const localServer = (window as any).ferdium?.stores?.requests;
+
     return recipes
       .map(recipe => {
         try {
-          return new RecipePreviewModel(recipe);
+          const preview = new RecipePreviewModel(recipe);
+
+          // Catalog previews come from the bundle with URLs on the internal
+          // server, which only answers icons that carry the local token.
+          if (preview.icons?.svg) {
+            preview.icons = {
+              ...preview.icons,
+              svg: withLocalServerToken(preview.icons.svg, {
+                isLocal: needsToken(),
+                origin: localServer?.localServerOrigin,
+                token: localServerToken(),
+              })!,
+            };
+          }
+
+          return preview;
         } catch (error) {
           console.error(error);
           return null;
