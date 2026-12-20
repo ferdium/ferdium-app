@@ -134,4 +134,65 @@ describe('url_helpers', () => {
       expect(result).toBe(true);
     });
   });
+  describe('parseOpenDeepLink', () => {
+    it('returns undefined for a path that is not open', () => {
+      expect(url_helpers.parseOpenDeepLink('service/abc-123')).toBeUndefined();
+    });
+
+    it('returns undefined when the url param is missing', () => {
+      expect(url_helpers.parseOpenDeepLink('open')).toBeUndefined();
+      expect(url_helpers.parseOpenDeepLink('open?foo=bar')).toBeUndefined();
+    });
+
+    it('returns the decoded target url', () => {
+      const target = 'https://discord.com/channels/1/2/3';
+
+      expect(
+        url_helpers.parseOpenDeepLink(`open?url=${encodeURIComponent(target)}`),
+      ).toBe(target);
+    });
+
+    it('ignores a target url that is not http or https', () => {
+      expect(
+        url_helpers.parseOpenDeepLink(
+          `open?url=${encodeURIComponent('file:///etc/passwd')}`,
+        ),
+      ).toBeUndefined();
+    });
+  });
+
+  describe('isSameOrigin', () => {
+    it('is true for two urls on the same origin', () => {
+      expect(
+        url_helpers.isSameOrigin(
+          'https://discord.com/channels/1/2',
+          'https://discord.com/app',
+        ),
+      ).toBe(true);
+    });
+
+    it('is false for a different host', () => {
+      expect(
+        url_helpers.isSameOrigin(
+          'https://evil.example/x',
+          'https://discord.com/app',
+        ),
+      ).toBe(false);
+    });
+
+    it('is false for a different scheme', () => {
+      expect(
+        url_helpers.isSameOrigin(
+          'http://discord.com/x',
+          'https://discord.com/app',
+        ),
+      ).toBe(false);
+    });
+
+    it('is false when either url is invalid', () => {
+      expect(url_helpers.isSameOrigin('nope', 'https://discord.com/app')).toBe(
+        false,
+      );
+    });
+  });
 });

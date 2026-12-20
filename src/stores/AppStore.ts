@@ -42,7 +42,11 @@ import {
   getServiceIdsFromPartitions,
   removeServicePartitionDirectory,
 } from '../helpers/service-helpers';
-import { openExternalUrl } from '../helpers/url-helpers';
+import {
+  isSameOrigin,
+  openExternalUrl,
+  parseOpenDeepLink,
+} from '../helpers/url-helpers';
 import generatedTranslations from '../i18n/translations';
 import { cleanseJSObject } from '../jsUtils';
 import CachedRequest from './lib/CachedRequest';
@@ -289,6 +293,19 @@ export default class AppStore extends TypedStore {
 
       url = url.replace(/\/$/, '');
       url = url.replace(/\s?--(updated)/, '');
+
+      const openUrl = parseOpenDeepLink(url);
+      if (openUrl) {
+        const matches = this.stores.services.all.filter(service =>
+          isSameOrigin(openUrl, service.url),
+        );
+        const service = matches.find(s => s.isActive) ?? matches[0];
+        if (service) {
+          this.actions.service.setActive({ serviceId: service.id });
+          service.webview?.loadURL(openUrl);
+        }
+        return;
+      }
 
       if (url.startsWith('service/')) {
         const pattern = /service\/([^/]+)/;
