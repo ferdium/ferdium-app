@@ -46,6 +46,7 @@ import {
   isSameOrigin,
   openExternalUrl,
   parseOpenDeepLink,
+  spaNavigationScript,
 } from '../helpers/url-helpers';
 import generatedTranslations from '../i18n/translations';
 import { cleanseJSObject } from '../jsUtils';
@@ -302,7 +303,7 @@ export default class AppStore extends TypedStore {
         const service = matches.find(s => s.isActive) ?? matches[0];
         if (service) {
           this.actions.service.setActive({ serviceId: service.id });
-          service.webview?.loadURL(openUrl);
+          service.webview?.executeJavaScript(spaNavigationScript(openUrl));
         }
         return;
       }

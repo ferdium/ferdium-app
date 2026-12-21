@@ -195,4 +195,20 @@ describe('url_helpers', () => {
       );
     });
   });
+
+  describe('spaNavigationScript', () => {
+    it('pushes the path, query and hash into the page history', () => {
+      expect(
+        url_helpers.spaNavigationScript(
+          'https://discord.com/channels/1/2?x=1#top',
+        ),
+      ).toContain('history.pushState(null, \'\', "/channels/1/2?x=1#top")');
+    });
+
+    it('dispatches popstate so the page router follows the new location', () => {
+      expect(
+        url_helpers.spaNavigationScript('https://discord.com/channels/1/2'),
+      ).toContain("window.dispatchEvent(new PopStateEvent('popstate'))");
+    });
+  });
 });
