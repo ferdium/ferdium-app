@@ -75,7 +75,7 @@ export const spaNavigationScript = (target: string): string => {
 };
 
 export const parseOpenDeepLink = (path: string): string | undefined => {
-  const match = /^open\?(.*)$/.exec(path);
+  const match = /^open\/?\?(.*)$/.exec(path);
   if (!match) return undefined;
 
   const target = new URLSearchParams(match[1]).get('url');

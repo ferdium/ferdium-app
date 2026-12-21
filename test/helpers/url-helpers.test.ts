@@ -152,6 +152,14 @@ describe('url_helpers', () => {
       ).toBe(target);
     });
 
+    it('accepts the slash the OS appends after the host', () => {
+      const target = 'https://discord.com/channels/1/2/3';
+
+      expect(
+        url_helpers.parseOpenDeepLink(`open/?url=${encodeURIComponent(target)}`),
+      ).toBe(target);
+    });
+
     it('ignores a target url that is not http or https', () => {
       expect(
         url_helpers.parseOpenDeepLink(
