@@ -156,7 +156,9 @@ describe('url_helpers', () => {
       const target = 'https://discord.com/channels/1/2/3';
 
       expect(
-        url_helpers.parseOpenDeepLink(`open/?url=${encodeURIComponent(target)}`),
+        url_helpers.parseOpenDeepLink(
+          `open/?url=${encodeURIComponent(target)}`,
+        ),
       ).toBe(target);
     });
 
