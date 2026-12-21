@@ -67,13 +67,6 @@ export const isSameOrigin = (a: string, b: string): boolean => {
   }
 };
 
-export const spaNavigationScript = (target: string): string => {
-  const { pathname, search, hash } = new URL(target);
-  return `history.pushState(null, '', ${JSON.stringify(
-    pathname + search + hash,
-  )}); window.dispatchEvent(new PopStateEvent('popstate'));`;
-};
-
 export const parseOpenDeepLink = (path: string): string | undefined => {
   const match = /^open\/?\?(.*)$/.exec(path);
   if (!match) return undefined;
