@@ -35,6 +35,8 @@ class ServiceWebview extends Component<IProps> {
 
   private didAttachTimeout: ReturnType<typeof setTimeout> | null = null;
 
+  private shouldRefocusAfterLoad = false;
+
   constructor(props: IProps) {
     super(props);
 
@@ -46,6 +48,7 @@ class ServiceWebview extends Component<IProps> {
       () => this.webview?.view ?? null,
       (webview, previousWebview) => {
         this.removeWebviewEventListeners(previousWebview);
+        this.shouldRefocusAfterLoad = false;
         this.addWebviewEventListeners(webview);
       },
     );
@@ -67,6 +70,7 @@ class ServiceWebview extends Component<IProps> {
   };
 
   @action handleDidNavigate = (): void => {
+    this.shouldRefocusAfterLoad = true;
     if (this.props.service._webview) {
       this.props.service.pageTitle = this.props.service._webview.getTitle();
     }
@@ -106,6 +110,14 @@ class ServiceWebview extends Component<IProps> {
     if (!webview) {
       return;
     }
+
+    // `did-stop-loading` also fires for in-page navigations, e.g. when a service
+    // updates its URL on every keystroke. Blurring then would break IME input.
+    if (!this.shouldRefocusAfterLoad) {
+      debug('Refocus not required - No new page was loaded');
+      return;
+    }
+    this.shouldRefocusAfterLoad = false;
 
     if (this.props.service.isActive) {
       webview.view.blur();
