@@ -5,6 +5,7 @@ type Listener = (...args: any[]) => void;
 type MockWebviewElement = {
   addEventListener: jest.Mock;
   blur: jest.Mock;
+  emit: (eventName: string) => void;
   focus: jest.Mock;
   getTitle: jest.Mock;
   listenerCount: (eventName: string) => number;
@@ -29,6 +30,9 @@ function createMockWebviewElement(): MockWebviewElement {
       listeners.set(eventName, eventListeners);
     }),
     blur: jest.fn(),
+    emit(eventName: string) {
+      for (const listener of listeners.get(eventName) ?? []) listener();
+    },
     focus: jest.fn(),
     getTitle: jest.fn(() => 'Page Title'),
     listenerCount(eventName: string) {
@@ -74,6 +78,16 @@ jest.mock('../../../../src/preload-safe-debug', () => mockCreateDebugLogger);
 const ServiceWebview = jest.requireActual<
   typeof import('../../../../src/components/services/content/ServiceWebview')
 >('../../../../src/components/services/content/ServiceWebview').default;
+
+function mountServiceWebview(isActive: boolean) {
+  const props = createProps();
+  props.service.isActive = isActive;
+  const component = new ServiceWebview(props as any) as ServiceWebviewClass;
+  const view = createMockWebviewElement();
+  component._setWebview(createMockWebview(view) as any);
+
+  return { component, view };
+}
 
 describe('ServiceWebview', () => {
   it('moves webview listeners from old webview to replacement webview', () => {
@@ -136,5 +150,58 @@ describe('ServiceWebview', () => {
 
     expect(props.setWebviewReference).not.toHaveBeenCalled();
     jest.useRealTimers();
+  });
+
+  describe('refocus on did-stop-loading', () => {
+    it('refocuses the active service after every page load', () => {
+      const { view } = mountServiceWebview(true);
+
+      view.emit('did-navigate');
+      view.emit('did-stop-loading');
+      expect(view.blur).toHaveBeenCalledTimes(1);
+      expect(view.focus).toHaveBeenCalledTimes(1);
+
+      view.emit('did-navigate');
+      view.emit('did-stop-loading');
+      expect(view.blur).toHaveBeenCalledTimes(2);
+      expect(view.focus).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not refocus after an in-page navigation', () => {
+      const { view } = mountServiceWebview(true);
+
+      view.emit('did-navigate');
+      view.emit('did-stop-loading');
+      view.blur.mockClear();
+      view.focus.mockClear();
+
+      // Electron emits no `did-navigate` for `history.replaceState()`.
+      view.emit('did-stop-loading');
+
+      expect(view.blur).not.toHaveBeenCalled();
+      expect(view.focus).not.toHaveBeenCalled();
+    });
+
+    it('does not refocus an inactive service', () => {
+      const { view } = mountServiceWebview(false);
+
+      view.emit('did-navigate');
+      view.emit('did-stop-loading');
+
+      expect(view.blur).not.toHaveBeenCalled();
+      expect(view.focus).not.toHaveBeenCalled();
+    });
+
+    it('does not carry a pending refocus over to a replacement webview', () => {
+      const { component, view } = mountServiceWebview(true);
+      const replacement = createMockWebviewElement();
+
+      view.emit('did-navigate');
+      component._setWebview(createMockWebview(replacement) as any);
+      replacement.emit('did-stop-loading');
+
+      expect(replacement.blur).not.toHaveBeenCalled();
+      expect(replacement.focus).not.toHaveBeenCalled();
+    });
   });
 });
