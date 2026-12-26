@@ -56,6 +56,11 @@ import { checkIfCertIsPresent } from './helpers/certs-helpers';
 import { translateTo } from './helpers/translation-helpers';
 import { openExternalUrl } from './helpers/url-helpers';
 import userAgent from './helpers/userAgent-helpers';
+import {
+  applyWebRTCPolicyToTarget,
+  normalizeGlobalWebRTCPolicy,
+} from './helpers/webrtc-policy';
+import { WebRTCPolicyRegistry } from './helpers/webrtc-policy-registry';
 import generatedTranslations from './i18n/translations';
 import { darkThemeGrayDarkest } from './themes/legacy';
 
@@ -216,14 +221,76 @@ if (
   app.disableHardwareAcceleration();
 }
 
-const webRTCIPHandlingPolicy = retrieveSettingValue(
-  'webRTCIPHandlingPolicy',
-  DEFAULT_APP_SETTINGS.webRTCIPHandlingPolicy,
-) as
-  | 'disable_non_proxied_udp'
-  | 'default'
-  | 'default_public_interface_only'
-  | 'default_public_and_private_interfaces';
+// The global WebRTC policy, plus each service's effective policy as synced
+// from the renderer (explicit per-service overrides already resolved). The
+// main process needs this because it creates webviews and popup windows:
+// applying the policy at webContents creation time is the only point that
+// is guaranteed to be before page scripts can initialise WebRTC, and
+// applying the global policy to a service popup would silently overwrite
+// that service's explicit override.
+const webRTCPolicyRegistry = new WebRTCPolicyRegistry();
+webRTCPolicyRegistry.setAll(
+  [],
+  retrieveSettingValue(
+    'webRTCIPHandlingPolicy',
+    DEFAULT_APP_SETTINGS.webRTCIPHandlingPolicy,
+  ),
+);
+
+// Windows created by the main process for a service (open-browser-window),
+// tracked so later policy changes reach windows that are already open.
+const webRTCServiceWindows = new Map<string, Set<Electron.WebContents>>();
+
+const applyWebRTCPolicyFailClosed = (
+  contents: Electron.WebContents,
+  policy: ReturnType<typeof normalizeGlobalWebRTCPolicy>,
+  isPopup: boolean,
+): void => {
+  applyWebRTCPolicyToTarget(contents, policy, (target, error) => {
+    debug('Unable to apply WebRTC IP handling policy; failing closed', error);
+    try {
+      if (isPopup && target.close) {
+        target.close();
+      } else {
+        target.stop?.();
+      }
+    } catch (closeError) {
+      debug('Unable to fail closed for WebRTC policy', closeError);
+    }
+  });
+};
+
+// Applies a policy to a popup and makes nested popups inherit the popup's
+// policy at the time they are created, instead of Chromium's default.
+const trackWebRTCPopupWindow = (
+  childWindow: BrowserWindow,
+  policy: ReturnType<typeof normalizeGlobalWebRTCPolicy>,
+  onTrack?: (contents: Electron.WebContents) => void,
+): void => {
+  const { webContents: childContents } = childWindow;
+  enableWebContents(childContents);
+  applyWebRTCPolicyFailClosed(childContents, policy, true);
+  onTrack?.(childContents);
+  childContents.on('did-create-window', nestedWindow => {
+    trackWebRTCPopupWindow(
+      nestedWindow,
+      normalizeGlobalWebRTCPolicy(childContents.getWebRTCIPHandlingPolicy()),
+      onTrack,
+    );
+  });
+};
+
+// Which partition (session) a freshly created webview runs on, by identity
+// comparison against the partitions the renderer registered. Returns ''
+// when unknown, which the registry resolves fail-closed.
+const partitionForWebContents = (contents: Electron.WebContents): string => {
+  for (const partition of webRTCPolicyRegistry.partitions()) {
+    if (partition && session.fromPartition(partition) === contents.session) {
+      return partition;
+    }
+  }
+  return '';
+};
 
 const createWindow = () => {
   // Remember window size
@@ -287,7 +354,11 @@ const createWindow = () => {
   });
 
   enableWebContents(mainWindow.webContents);
-  mainWindow.webContents.setWebRTCIPHandlingPolicy(webRTCIPHandlingPolicy);
+  applyWebRTCPolicyFailClosed(
+    mainWindow.webContents,
+    webRTCPolicyRegistry.getGlobalPolicy(),
+    false,
+  );
 
   app.on('browser-window-created', (_, window) => {
     enableWebContents(window.webContents);
@@ -296,6 +367,20 @@ const createWindow = () => {
   app.on('web-contents-created', (_e, contents) => {
     if (contents.getType() === 'webview') {
       enableWebContents(contents);
+
+      // Apply before the guest navigates, so page scripts cannot
+      // initialise WebRTC under a more permissive policy. For a dedicated
+      // partition this is the service's exact effective policy; for a
+      // shared session (sandbox group / general session) it is the most
+      // restrictive policy among the sharing services, and the renderer
+      // applies the owning service's exact policy on attach.
+      applyWebRTCPolicyFailClosed(
+        contents,
+        webRTCPolicyRegistry.policyForPartition(
+          partitionForWebContents(contents),
+        ),
+        false,
+      );
 
       // Set permission handlers on service webview sessions.
       // setPermissionRequestHandler allows safe permissions and denies unknown ones.
@@ -391,9 +476,15 @@ const createWindow = () => {
         return { action: 'deny' };
       });
 
-      contents.on('did-create-window', child => {
-        enableWebContents(child.webContents);
-        child.webContents.setWebRTCIPHandlingPolicy(webRTCIPHandlingPolicy);
+      // Popups inherit the service webview's current effective policy
+      // (which respects an explicit per-service override), never the
+      // global policy directly. The renderer also tracks these popups so
+      // later policy changes update windows that are already open.
+      contents.on('did-create-window', childWindow => {
+        trackWebRTCPopupWindow(
+          childWindow,
+          normalizeGlobalWebRTCPolicy(contents.getWebRTCIPHandlingPolicy()),
+        );
       });
       // Handle will download event from main process (prevent download dialog)
       contents.session.on('will-download', (_e, item) => {
@@ -762,6 +853,45 @@ ipcMain.on('feature-basic-auth-credentials', (_e, { user, password }) => {
   authCallback = noop;
 });
 
+// The renderer syncs every service's effective WebRTC policy (overrides
+// resolved) whenever services, overrides, sandbox membership or the global
+// policy change. Updating already-open windows here covers the windows
+// only the main process owns; the renderer updates service webviews and
+// their popups itself.
+ipcMain.on(
+  'updateWebRTCIPHandlingPolicies',
+  (_e, { globalPolicy, services } = {}) => {
+    webRTCPolicyRegistry.setAll(
+      Array.isArray(services) ? services : [],
+      globalPolicy,
+    );
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      applyWebRTCPolicyFailClosed(
+        mainWindow.webContents,
+        webRTCPolicyRegistry.getGlobalPolicy(),
+        false,
+      );
+    }
+
+    for (const [serviceId, windows] of webRTCServiceWindows) {
+      const policy = webRTCPolicyRegistry.policyForService(serviceId);
+      // Snapshot: destroyed windows are pruned during iteration.
+      // eslint-disable-next-line unicorn/no-useless-spread
+      for (const contents of [...windows]) {
+        if (contents.isDestroyed()) {
+          windows.delete(contents);
+        } else {
+          applyWebRTCPolicyFailClosed(contents, policy, true);
+        }
+      }
+      if (windows.size === 0) {
+        webRTCServiceWindows.delete(serviceId);
+      }
+    }
+  },
+);
+
 ipcMain.on('open-browser-window', (_e, { url, serviceId }) => {
   const serviceSession = session.fromPartition(`persist:service-${serviceId}`);
   const child = new BrowserWindow({
@@ -771,8 +901,21 @@ ipcMain.on('open-browser-window', (_e, { url, serviceId }) => {
       session: serviceSession,
     },
   });
-  enableWebContents(child.webContents);
-  child.webContents.setWebRTCIPHandlingPolicy(webRTCIPHandlingPolicy);
+  // The service's effective policy (explicit override wins over the
+  // global policy), applied before navigation starts.
+  const windows =
+    webRTCServiceWindows.get(serviceId) ?? new Set<Electron.WebContents>();
+  webRTCServiceWindows.set(serviceId, windows);
+  trackWebRTCPopupWindow(
+    child,
+    webRTCPolicyRegistry.policyForService(serviceId),
+    contents => {
+      windows.add(contents);
+      contents.once('destroyed', () => {
+        windows.delete(contents);
+      });
+    },
+  );
   child.show();
   child.loadURL(url);
   debug('Received open-browser-window', url);

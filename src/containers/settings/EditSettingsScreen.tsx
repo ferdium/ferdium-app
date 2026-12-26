@@ -533,7 +533,9 @@ class EditSettingsScreen extends Component<
     };
 
     const requiredRestartKeys = [
-      'webRTCIPHandlingPolicy',
+      // webRTCIPHandlingPolicy applies live: inheriting services and
+      // their popups are updated, explicit per-service overrides are
+      // respected, and the main process registry is resynced.
       'sentry',
       'searchEngine',
       'enableSpellchecking',
