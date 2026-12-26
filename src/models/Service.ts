@@ -14,6 +14,12 @@ import { isMac } from '../environment';
 import { todosStore } from '../features/todos';
 import { getFaviconUrl } from '../helpers/favicon-helpers';
 import { isValidExternalURL, normalizedUrl } from '../helpers/url-helpers';
+import {
+  WebRTCPopupTracker,
+  applyWebRTCPolicyToTarget,
+  normalizeServiceWebRTCPolicy,
+  resolveEffectiveWebRTCPolicy,
+} from '../helpers/webrtc-policy';
 import { ifUndefined } from '../jsUtils';
 import { downloadController } from './DownloadController';
 import type { IRecipe } from './Recipe';
@@ -110,8 +116,16 @@ export default class Service {
   @observable isProgressbarEnabled: boolean =
     DEFAULT_SERVICE_SETTINGS.isProgressbarEnabled;
 
+  // '' inherits the global policy; a valid policy is an explicit override
+  // that global policy changes must not overwrite.
   @observable webRTCIPHandlingPolicy: WebRTCIPHandlingPolicy | '' =
-    DEFAULT_SERVICE_SETTINGS.webRTCIPHandlingPolicy;
+    DEFAULT_SERVICE_SETTINGS.webRTCIPHandlingPolicy as
+      | WebRTCIPHandlingPolicy
+      | '';
+
+  // Popup windows opened by this service (including nested popups), so
+  // policy changes reach windows that are already open.
+  private webRTCPopups = new WebRTCPopupTracker();
 
   @observable darkReaderSettings: DarkReaderInterface = {
     brightness: 100,
@@ -251,9 +265,11 @@ export default class Service {
       data.isProgressbarEnabled,
       this.isProgressbarEnabled,
     );
-    this.webRTCIPHandlingPolicy = ifUndefined<WebRTCIPHandlingPolicy | ''>(
+    // Persisted data may hold values from older/other clients. Invalid
+    // values mean "inherit" instead of being passed to Electron, where
+    // they would throw and leave a previous policy in place.
+    this.webRTCIPHandlingPolicy = normalizeServiceWebRTCPolicy(
       data.webRTCIPHandlingPolicy,
-      this.webRTCIPHandlingPolicy,
     );
     this.hasCustomUploadedIcon = ifUndefined<boolean>(
       data.iconId?.length > 0,
@@ -531,24 +547,99 @@ export default class Service {
     return this.recipe.partition || `persist:service-${this.id}`;
   }
 
-  private effectiveWebRTCIPHandlingPolicy(): WebRTCIPHandlingPolicy {
-    const globalPolicy = window['ferdium'].stores.settings.all.app
-      .webRTCIPHandlingPolicy as WebRTCIPHandlingPolicy;
-    return this.webRTCIPHandlingPolicy || globalPolicy;
+  effectiveWebRTCIPHandlingPolicy(): WebRTCIPHandlingPolicy {
+    const globalPolicy =
+      window['ferdium'].stores.settings.all.app.webRTCIPHandlingPolicy;
+    return resolveEffectiveWebRTCPolicy(
+      this.webRTCIPHandlingPolicy,
+      globalPolicy,
+    );
   }
 
-  applyWebRTCIPHandlingPolicy(target?: WebContents): void {
-    if (!target && !this.webview) return;
-
+  // Fail closed when a more restrictive policy cannot be applied: a popup
+  // is closed and the service webview is stopped, rather than either
+  // continuing under the previous, more permissive policy. Destroyed
+  // targets are not failures and never reach this handler.
+  private handleWebRTCPolicyFailure = (
+    target: { stop?: () => void; close?: () => void },
+    error: unknown,
+    isPopup: boolean,
+  ): void => {
+    debug(
+      'Unable to apply WebRTC IP handling policy; failing closed',
+      this.name,
+      error,
+    );
     try {
-      const targetContents =
-        target ?? webContents.fromId(this.webview!.getWebContentsId());
-      targetContents?.setWebRTCIPHandlingPolicy(
-        this.effectiveWebRTCIPHandlingPolicy(),
-      );
-    } catch (error) {
-      debug('Unable to apply WebRTC IP handling policy', this.name, error);
+      if (isPopup && target.close) {
+        target.close();
+      } else {
+        target.stop?.();
+      }
+    } catch (closeError) {
+      debug('Unable to fail closed for WebRTC policy', this.name, closeError);
     }
+  };
+
+  // Applies the effective policy to the service webview and every popup it
+  // has opened. With a target, tracks that popup (and its nested popups)
+  // and applies the policy to it immediately. Returns false if applying
+  // failed on any live target.
+  applyWebRTCIPHandlingPolicy(target?: WebContents): boolean {
+    const policy = this.effectiveWebRTCIPHandlingPolicy();
+
+    if (target) {
+      let applied = true;
+      const tracked = this.webRTCPopups.track(target, popup => {
+        // Resolve fresh: nested popups may be created long after this
+        // call, under a newer global or service policy.
+        if (
+          applyWebRTCPolicyToTarget(
+            popup,
+            this.effectiveWebRTCIPHandlingPolicy(),
+            (t, error) => this.handleWebRTCPolicyFailure(t, error, true),
+          ) === 'failed'
+        ) {
+          applied = false;
+        }
+      });
+      if (!tracked) {
+        // Already tracked or destroyed; make sure a live popup still gets
+        // the current policy.
+        return (
+          applyWebRTCPolicyToTarget(target, policy, (t, error) =>
+            this.handleWebRTCPolicyFailure(t, error, true),
+          ) !== 'failed'
+        );
+      }
+      return applied;
+    }
+
+    let success = true;
+    if (this.webview) {
+      try {
+        const webviewContents = webContents.fromId(
+          this.webview.getWebContentsId(),
+        );
+        if (
+          webviewContents &&
+          applyWebRTCPolicyToTarget(webviewContents, policy, (t, error) =>
+            this.handleWebRTCPolicyFailure(t, error, false),
+          ) === 'failed'
+        ) {
+          success = false;
+        }
+      } catch (error) {
+        // Webview not attached yet; the main process applied the policy at
+        // creation time and initializeWebViewEvents reapplies on attach.
+        debug('Webview not ready for WebRTC policy', this.name, error);
+      }
+    }
+
+    const { failed } = this.webRTCPopups.apply(policy, (t, error) =>
+      this.handleWebRTCPolicyFailure(t, error, true),
+    );
+    return success && failed === 0;
   }
 
   initializeWebViewEvents({ handleIPCMessage, openWindow, stores }): void {
@@ -728,6 +819,11 @@ export default class Service {
     });
 
     if (webviewWebContents) {
+      // The main process already applied a policy when this webContents was
+      // created (before navigation); this applies the service's exact
+      // effective policy, which matters when services share a session and
+      // the main process could only apply the most restrictive policy
+      // among them.
       this.applyWebRTCIPHandlingPolicy();
 
       if (initializedWebContents.has(webviewWebContents)) {
@@ -735,8 +831,13 @@ export default class Service {
       }
       initializedWebContents.add(webviewWebContents);
 
-      webviewWebContents.on('did-create-window', child => {
-        this.applyWebRTCIPHandlingPolicy(child.webContents);
+      // Track popups (including nested ones) so later policy changes reach
+      // windows that are already open, and apply the current policy to each
+      // popup as it is created.
+      webviewWebContents.on('did-create-window', childWindow => {
+        if (childWindow?.webContents) {
+          this.applyWebRTCIPHandlingPolicy(childWindow.webContents);
+        }
       });
 
       // TODO: Modify this logic once https://github.com/electron/electron/issues/40674 is fixed

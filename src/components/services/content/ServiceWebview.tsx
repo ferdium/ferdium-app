@@ -9,6 +9,7 @@ import {
 import { observer } from 'mobx-react';
 import { Component, type ReactElement } from 'react';
 import ElectronWebView from 'react-electron-web-view';
+import { resolveServiceWebviewPartition } from '../../../helpers/webrtc-policy';
 import type ServiceModel from '../../../models/Service';
 import type { RealStores } from '../../../stores';
 
@@ -151,15 +152,14 @@ class ServiceWebview extends Component<IProps> {
 
     const { sandboxServices: sandboxes } = stores!.app;
 
-    const checkForSandbox = () => {
-      const sandbox = sandboxes.find(s => s.services.includes(service.id));
-
-      if (sandbox) {
-        return `persist:sandbox-${sandbox.id}`;
-      }
-
-      return service.partition;
-    };
+    // Shared with the WebRTC policy registry so the main process can
+    // match this webview to its service (or shared session) at creation.
+    const partition = resolveServiceWebviewPartition({
+      serviceId: service.id,
+      servicePartition: service.partition,
+      sandboxServicesEnabled: Boolean(sandboxServices),
+      sandboxes,
+    });
 
     const preloadScript = join(
       __dirname,
@@ -176,9 +176,7 @@ class ServiceWebview extends Component<IProps> {
         autosize
         src={service.url}
         preload={preloadScript}
-        partition={
-          sandboxServices ? checkForSandbox() : 'persist:general-session'
-        }
+        partition={partition}
         onDidAttach={this.handleDidAttach}
         // onUpdateTargetUrl={this.updateTargetUrl} // TODO: [TS DEBT] need to check where its from
         useragent={service.userAgent}

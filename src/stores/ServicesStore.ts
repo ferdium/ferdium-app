@@ -18,6 +18,11 @@ import {
 } from '../helpers/recipe-helpers';
 import matchRoute from '../helpers/routing-helpers';
 import { isInTimeframe } from '../helpers/schedule-helpers';
+import {
+  normalizeServiceWebRTCPolicy,
+  resolveEffectiveWebRTCPolicy,
+  resolveServiceWebviewPartition,
+} from '../helpers/webrtc-policy';
 import { SPELLCHECKER_LOCALES } from '../i18n/languages';
 import { cleanseJSObject } from '../jsUtils';
 import type { UnreadServices } from '../lib/dbus/Ferdium';
@@ -238,6 +243,64 @@ export default class ServicesStore extends TypedStore {
         this._shareSettingsWithServiceProcess();
       },
     );
+
+    // Global WebRTC policy changes apply live to every service that
+    // inherits the global policy. Services with an explicit override
+    // resolve to their own policy and are therefore left unchanged.
+    reaction(
+      () => this.stores.settings.app.webRTCIPHandlingPolicy,
+      () => {
+        this._applyWebRTCPoliciesToAllServices();
+        this._syncWebRTCPoliciesToMainProcess();
+      },
+    );
+
+    // Keep the main process registry current so it can apply the right
+    // policy when it creates webviews/popups, before page scripts run.
+    // This covers services loading, overrides changing, services being
+    // added/removed and sandbox (shared session) membership changing.
+    reaction(
+      () =>
+        [
+          this.stores.settings.app.webRTCIPHandlingPolicy,
+          this.stores.settings.app.sandboxServices,
+          JSON.stringify(this.stores.app.sandboxServices),
+          ...this.all.map(
+            service =>
+              `${service.id}:${service.webRTCIPHandlingPolicy}:${service.partition}`,
+          ),
+        ].join('|'),
+      () => {
+        this._syncWebRTCPoliciesToMainProcess();
+      },
+      { fireImmediately: true },
+    );
+  }
+
+  _applyWebRTCPoliciesToAllServices() {
+    for (const service of this.all) {
+      service.applyWebRTCIPHandlingPolicy();
+    }
+  }
+
+  _syncWebRTCPoliciesToMainProcess() {
+    const { sandboxServices } = this.stores.settings.app;
+    ipcRenderer.send('updateWebRTCIPHandlingPolicies', {
+      globalPolicy: this.stores.settings.app.webRTCIPHandlingPolicy,
+      services: this.all.map(service => ({
+        serviceId: service.id,
+        partition: resolveServiceWebviewPartition({
+          serviceId: service.id,
+          servicePartition: service.partition,
+          sandboxServicesEnabled: Boolean(sandboxServices),
+          sandboxes: this.stores.app.sandboxServices,
+        }),
+        policy: resolveEffectiveWebRTCPolicy(
+          service.webRTCIPHandlingPolicy,
+          this.stores.settings.app.webRTCIPHandlingPolicy,
+        ),
+      })),
+    });
   }
 
   initialize() {
@@ -544,6 +607,13 @@ export default class ServicesStore extends TypedStore {
 
   @action async _updateService({ serviceId, serviceData, redirect = true }) {
     const service = this.one(serviceId);
+    const previousWebRTCPolicy = service.webRTCIPHandlingPolicy;
+    if ('webRTCIPHandlingPolicy' in serviceData) {
+      // eslint-disable-next-line no-param-reassign
+      serviceData.webRTCIPHandlingPolicy = normalizeServiceWebRTCPolicy(
+        serviceData.webRTCIPHandlingPolicy,
+      );
+    }
     const data = this._cleanUpTeamIdAndCustomUrl(
       service.recipe.id,
       serviceData,
@@ -576,11 +646,25 @@ export default class ServicesStore extends TypedStore {
         result.find(c => c.id === serviceId),
         newData,
       );
-      service.applyWebRTCIPHandlingPolicy();
     });
 
-    await request.promise;
+    try {
+      await request.promise;
+    } catch (error) {
+      // The override was not persisted, so do not leave the live webview
+      // and popups running under a policy that will revert on restart.
+      service.webRTCIPHandlingPolicy = previousWebRTCPolicy;
+      service.applyWebRTCIPHandlingPolicy();
+      this._syncWebRTCPoliciesToMainProcess();
+      throw error;
+    }
     this.actionStatus = request.result.status;
+
+    // Apply only once the new policy is persisted: to the service webview
+    // and to popups that are already open, and tell the main process so
+    // windows it creates/owns use the new policy too.
+    service.applyWebRTCIPHandlingPolicy();
+    this._syncWebRTCPoliciesToMainProcess();
 
     if (service.isEnabled) {
       this._sendIPCMessage({

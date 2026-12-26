@@ -135,6 +135,10 @@ export interface AppStore extends TypedStore {
   debugInfo: () => void;
   enableLongPressServiceHint: boolean;
   getSandbox: (serviceId: string) => string | undefined;
+  webRTCIPHandlingPolicy: string;
+  // boolean in app settings, sandbox group list on the app store; this
+  // legacy interface is (ab)used for both.
+  sandboxServices: any;
 }
 
 interface CommunityRecipesStore extends TypedStore {
