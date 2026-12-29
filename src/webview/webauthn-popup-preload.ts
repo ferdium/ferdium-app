@@ -7,7 +7,11 @@
  * { action: 'allow' } -- these windows don't get the recipe preload.
  */
 import { contextBridge, ipcRenderer } from 'electron';
-import { webauthnPageScript } from 'electron-webauthn-linux';
+
+// These popups are sandboxed, and a sandboxed preload cannot require npm
+// modules, so the page script comes from the main process. It has to be
+// synchronous: the script must be in place before any page script runs.
+const webauthnPageScript: string = ipcRenderer.sendSync('webauthn:pageScript');
 
 // Inject the WebAuthn page script into the main world BEFORE page scripts run.
 // process.once('document-start') fires at document creation, before any <script> tags.
