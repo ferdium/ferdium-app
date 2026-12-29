@@ -67,6 +67,9 @@ export const isSameOrigin = (a: string, b: string): boolean => {
   }
 };
 
+export const isOpenDeepLink = (path: string): boolean =>
+  /^open(?![\w-])/.test(path);
+
 export const parseOpenDeepLink = (path: string): string | undefined => {
   const match = /^open\/?\?(.*)$/.exec(path);
   if (!match) return undefined;

@@ -171,6 +171,21 @@ describe('url_helpers', () => {
     });
   });
 
+  describe('isOpenDeepLink', () => {
+    it('claims every open link, valid or not', () => {
+      expect(url_helpers.isOpenDeepLink('open')).toBe(true);
+      expect(url_helpers.isOpenDeepLink('open/?url=file%3A%2F%2F%2Fx')).toBe(
+        true,
+      );
+      expect(url_helpers.isOpenDeepLink('open?foo=bar')).toBe(true);
+    });
+
+    it('leaves other routes alone', () => {
+      expect(url_helpers.isOpenDeepLink('openness')).toBe(false);
+      expect(url_helpers.isOpenDeepLink('service/abc')).toBe(false);
+    });
+  });
+
   describe('isSameOrigin', () => {
     it('is true for two urls on the same origin', () => {
       expect(

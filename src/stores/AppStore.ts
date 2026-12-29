@@ -1,6 +1,7 @@
 import { URL } from 'node:url';
 import {
   app,
+  dialog,
   getCurrentWindow,
   nativeTheme,
   powerMonitor,
@@ -19,6 +20,7 @@ import {
 } from 'mobx';
 import moment from 'moment';
 import ms from 'ms';
+import { defineMessages } from 'react-intl';
 import { v4 as uuidV4 } from 'uuid';
 
 import type { Stores } from '../@types/stores.types';
@@ -36,14 +38,22 @@ import {
   ferdiumVersion,
   userDataPath,
 } from '../environment-remote';
+import { workspaceStore as workspaces } from '../features/workspaces';
+import workspaceActions from '../features/workspaces/actions';
+import { getUserWorkspacesRequest } from '../features/workspaces/api';
 import sleep from '../helpers/async-helpers';
+import {
+  type DeepLinkService,
+  isWorkspaceReady,
+  openUrlInService,
+} from '../helpers/deep-link-helpers';
 import { getLocale, getTranslatedText } from '../helpers/i18n-helpers';
 import {
   getServiceIdsFromPartitions,
   removeServicePartitionDirectory,
 } from '../helpers/service-helpers';
 import {
-  isSameOrigin,
+  isOpenDeepLink,
   openExternalUrl,
   parseOpenDeepLink,
 } from '../helpers/url-helpers';
@@ -71,6 +81,23 @@ const CATALINA_NOTIFICATION_HACK_KEY =
   '_temp_askedForCatalinaNotificationPermissions';
 
 const locales = generatedTranslations();
+
+const DEEP_LINK_TIMEOUT = ms('1m');
+
+const deepLinkMessages = defineMessages({
+  confirm: {
+    id: 'deepLink.confirm',
+    defaultMessage: 'Open this link in {serviceName}?',
+  },
+  open: {
+    id: 'deepLink.open',
+    defaultMessage: 'Open',
+  },
+  cancel: {
+    id: 'global.cancel',
+    defaultMessage: 'Cancel',
+  },
+});
 
 interface Download {
   id: string;
@@ -291,21 +318,16 @@ export default class AppStore extends TypedStore {
       let { url } = data;
       if (!url) return;
 
-      url = url.replace(/\/$/, '');
-      url = url.replace(/\s?--(updated)/, '');
-
-      const openUrl = parseOpenDeepLink(url);
-      if (openUrl) {
-        const matches = this.stores.services.all.filter(service =>
-          isSameOrigin(openUrl, service.url),
+      if (isOpenDeepLink(url)) {
+        const target = parseOpenDeepLink(
+          url.replace(/\/$/, '').replace(/\s?--updated$/, ''),
         );
-        const service = matches.find(s => s.isActive) ?? matches[0];
-        if (service) {
-          this.actions.service.setActive({ serviceId: service.id });
-          service.webview?.loadURL(openUrl);
-        }
+        if (target) this._openDeepLinkUrl(target);
         return;
       }
+
+      url = url.replace(/\/$/, '');
+      url = url.replace(/\s?--(updated)/, '');
 
       if (url.startsWith('service/')) {
         const pattern = /service\/([^/]+)/;
@@ -796,6 +818,62 @@ export default class AppStore extends TypedStore {
 
     moment.locale(this.locale);
     debug(`Set locale to "${this.locale}"`);
+  }
+
+  async _openDeepLinkUrl(url: string) {
+    const { services } = this.stores;
+
+    await openUrlInService(url, {
+      getServices: () =>
+        services.allServicesRequest.wasExecuted ? services.all : undefined,
+      workspaces: {
+        isReady: () =>
+          isWorkspaceReady({
+            isSwitching: workspaces.isSwitchingWorkspace,
+            lastId: workspaces.settings.lastActiveWorkspace,
+            hasActive: !!workspaces.activeWorkspace,
+            isFetched: getUserWorkspacesRequest.wasExecuted,
+            ids: workspaces.workspaces.map(w => w.id),
+          }),
+        getActiveServices: () =>
+          workspaces.activeWorkspace
+            ? workspaces.getWorkspaceServices(workspaces.activeWorkspace)
+            : undefined,
+        deactivate: () => workspaceActions.deactivate(),
+      },
+      setActive: serviceId => this.actions.service.setActive({ serviceId }),
+      confirm: (target, service) => this._confirmDeepLink(target, service),
+      timeout: DEEP_LINK_TIMEOUT,
+    });
+  }
+
+  async _confirmDeepLink(url: string, service: DeepLinkService) {
+    mainWindow.show();
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'question',
+      message: getTranslatedText(
+        this.locale,
+        deepLinkMessages.confirm.id,
+        deepLinkMessages.confirm.defaultMessage,
+        { serviceName: service.name },
+      ),
+      detail: url,
+      buttons: [
+        getTranslatedText(
+          this.locale,
+          deepLinkMessages.open.id,
+          deepLinkMessages.open.defaultMessage,
+        ),
+        getTranslatedText(
+          this.locale,
+          deepLinkMessages.cancel.id,
+          deepLinkMessages.cancel.defaultMessage,
+        ),
+      ],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    return response === 0;
   }
 
   // Reactions
