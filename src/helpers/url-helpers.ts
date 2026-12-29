@@ -58,3 +58,22 @@ export const normalizedUrl = (url: string) => {
     removeTrailingSlash: false,
   });
 };
+
+export const isSameOrigin = (a: string, b: string): boolean => {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+};
+
+export const isOpenDeepLink = (path: string): boolean =>
+  /^open(?![\w-])/.test(path);
+
+export const parseOpenDeepLink = (path: string): string | undefined => {
+  const match = /^open\/?\?(.*)$/.exec(path);
+  if (!match) return undefined;
+
+  const target = new URLSearchParams(match[1]).get('url');
+  return target && /^https?:\/\//i.test(target) ? target : undefined;
+};
