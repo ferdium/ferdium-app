@@ -1,5 +1,4 @@
 /* eslint-disable import/no-import-module-exports */
-/* eslint-disable global-require */
 import { join } from 'node:path';
 import { ipcRenderer } from 'electron';
 import {
@@ -39,6 +38,7 @@ import {
   getDevRecipeDirectory,
   getRecipeDirectory,
   loadRecipeConfig,
+  loadRecipeModule,
 } from '../../helpers/recipe-helpers';
 
 import { removeServicePartitionDirectory } from '../../helpers/service-helpers';
@@ -384,11 +384,15 @@ export default class ServerApi {
 
     this.recipes = paths
       .map(id => {
-        // eslint-disable-next-line import/no-dynamic-require
-        const Recipe = require(id)(RecipeModel);
-        return new Recipe(loadRecipeConfig(id));
+        try {
+          const Recipe = loadRecipeModule(id)(RecipeModel);
+          return new Recipe(loadRecipeConfig(id));
+        } catch (error) {
+          console.error(`Could not load recipe '${id}'`, error);
+          return null;
+        }
       })
-      .filter(recipe => recipe.id);
+      .filter(recipe => recipe?.id);
 
     // @ts-expect-error Type 'boolean' is not assignable to type 'ConcatArray<IRecipe>'.
     // eslint-disable-next-line unicorn/prefer-spread
@@ -604,8 +608,7 @@ export default class ServerApi {
       const recipes: IRecipe[] = paths
         .map(id => {
           try {
-            // eslint-disable-next-line import/no-dynamic-require
-            const Recipe = require(id)(RecipeModel);
+            const Recipe = loadRecipeModule(id)(RecipeModel);
 
             return new Recipe(loadRecipeConfig(id));
           } catch (error) {

@@ -1,6 +1,7 @@
 /* eslint-disable import/no-import-module-exports */
 /* eslint-disable global-require */
-import { parse } from 'node:path';
+import { join, parse } from 'node:path';
+import { pathExistsSync } from 'fs-extra';
 import { userDataRecipesPath } from '../environment-remote';
 
 export const getRecipeDirectory = (id: string = ''): string => {
@@ -29,6 +30,20 @@ export const loadRecipeConfig = (recipeId: string) => {
     console.error(error);
     return null;
   }
+};
+
+export const loadRecipeModule = (recipeId: string) => {
+  const recipePath = [
+    getDevRecipeDirectory(recipeId),
+    getRecipeDirectory(recipeId),
+  ].find(directory => pathExistsSync(join(directory, 'package.json')));
+
+  if (!recipePath) {
+    throw new Error(`Recipe '${recipeId}' not found`);
+  }
+
+  // eslint-disable-next-line import/no-dynamic-require
+  return require(recipePath);
 };
 
 module.paths.unshift(getDevRecipeDirectory(), getRecipeDirectory());
