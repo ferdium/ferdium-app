@@ -13,7 +13,7 @@ import {
 } from 'electron';
 
 import { initialize } from 'electron-react-titlebar/main';
-import { setupWebAuthn } from 'electron-webauthn-linux';
+import { setupWebAuthn, webauthnPageScript } from 'electron-webauthn-linux';
 import windowStateKeeper from 'electron-window-state';
 import { emptyDirSync, ensureFileSync } from 'fs-extra';
 import minimist from 'minimist';
@@ -670,6 +670,13 @@ app.on('ready', () => {
 
   // Initialize WebAuthn/passkey support on Linux
   if (isLinux) {
+    // Read by webauthn-popup-preload.ts, which is sandboxed and cannot
+    // require the package itself.
+    ipcMain.on('webauthn:pageScript', event => {
+      // eslint-disable-next-line no-param-reassign
+      event.returnValue = webauthnPageScript;
+    });
+
     setupWebAuthn({
       storagePath: userDataPath(),
       enableHardwareKeys: true,

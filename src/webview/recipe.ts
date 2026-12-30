@@ -7,7 +7,7 @@ import {
   disable as disableDarkMode,
   enable as enableDarkMode,
 } from 'darkreader';
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webFrame } from 'electron';
 import { pathExistsSync, readFileSync } from 'fs-extra';
 import { noop } from 'lodash';
 import { autorun, computed, makeObservable, observable } from 'mobx';
@@ -106,16 +106,10 @@ if (process.platform === 'linux') {
       ipcRenderer.invoke('webauthn:hasCredentials', rpId),
   });
 
-  // Inject page script at document-start (before any page JS).
-  // The <script> element runs in the main world (world 0), not the
-  // isolated preload world, which is what we need for monkey-patching.
+  // Run the page script in the main world, before any page JS. Not via a
+  // <script> element: a page's Content-Security-Policy can block inline scripts.
   const { webauthnPageScript } = require('electron-webauthn-linux');
-  process.once('document-start', () => {
-    const script = document.createElement('script');
-    script.textContent = webauthnPageScript;
-    document.documentElement.append(script);
-    script.remove();
-  });
+  webFrame.executeJavaScript(webauthnPageScript);
 }
 
 ipcRenderer.sendToHost(
